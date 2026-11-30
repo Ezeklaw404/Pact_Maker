@@ -308,13 +308,14 @@ label.stack {
 }
 
 .row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 6px 0;
 }
 .row.indent {
-  margin-left: 26px;
+  margin-left: 31px;
 }
 .row-main {
   flex: 1;
@@ -552,19 +553,27 @@ button.level {
   margin: 6px 0;
 }
 
+.link-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 4px 0 8px;
+}
+
 button.link {
   background: none;
   border: none;
-  padding: 0;
+  padding: 2px 4px;
   color: var(--text);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 button.link.secondary {
   color: var(--muted);
 }
 
-button.link:hover {
+button.link:hover,
+button.link.active {
   text-decoration: underline;
   color: var(--accent-2);
 }
@@ -753,11 +762,9 @@ button.ap-dot {
   font-weight: 400;
 }
 
-.spend-slot {
-  width: 22px;
-  flex: none;
-  display: flex;
-  justify-content: center;
+.row.indent .spend-slot {
+  position: absolute;
+  left: -28px;
 }
 button.spend {
   background: none;
@@ -894,4 +901,201 @@ button.spend:hover {
 .pool-btns button:active {
   background: #2e1a13;
   border-color: #846d50 #b7996e #fed899 #b7996e;
+}
+
+.pool-bar.stamina .pool-fill {
+  background: linear-gradient(
+    to bottom,
+    #cdf0a9 0 15%,
+    #8fd44f 15% 35%,
+    #5fb23a 35% 62%,
+    #3a8029 62% 80%,
+    #1f4f1b 80% 100%
+  );
+}
+
+/* board: groups, cards, drag and drop */
+.board-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.group {
+  margin-bottom: 14px;
+  padding: 6px;
+  border: 1px dashed transparent;
+  border-radius: 14px;
+}
+.board .grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+  columns: auto;
+}
+.board .card {
+  margin-bottom: 0;
+  height: 100%;
+}
+.card-slot {
+  border: 1px dashed transparent;
+  border-radius: 14px;
+  cursor: grab;
+}
+.group.drop-in,
+.card-slot.drop-in {
+  border-color: var(--accent);
+  background: rgba(229, 72, 77, 0.08);
+}
+.group.drop-before {
+  box-shadow: 0 -3px 0 var(--accent);
+}
+.group.drop-after {
+  box-shadow: 0 3px 0 var(--accent);
+}
+.card-slot.drop-before {
+  box-shadow: -5px 0 0 var(--accent);
+}
+.card-slot.drop-after {
+  box-shadow: 5px 0 0 var(--accent);
+}
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  cursor: grab;
+}
+.group-head button.link {
+  font-size: 15px;
+}
+.group-head button.link.secondary {
+  font-size: 13px;
+}
+button.link.fold {
+  margin-right: 6px;
+  color: var(--muted);
+}
+.folder-label {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* ability folders */
+.folder {
+  margin: 4px 0;
+}
+.folder-head {
+  font-size: 14px;
+  font-weight: 600;
+}
+.folder-body {
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+
+.mini-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 70px;
+  max-width: 140px;
+  margin: 0 10px;
+}
+.pool-bar.mini {
+  height: 8px;
+  border-width: 1px;
+  box-shadow: none;
+}
+.pool-bar.mini .pool-fill {
+  margin: 1px;
+}
+.mini-ap {
+  gap: 3px;
+}
+.mini-ap .ap-dot {
+  width: 14px;
+  height: 14px;
+}
+.aim {
+  padding: 6px 0 8px 22px;
+}
+
+.info {
+  display: block;
+}
+.cost {
+  --cost-h: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cost-ap {
+  gap: 4px;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+.cost-ap .ap-dot {
+  width: var(--cost-h);
+  height: var(--cost-h);
+  border-width: 1px;
+}
+.pool-bar.cost-box {
+  display: inline-block;
+  height: var(--cost-h);
+  min-width: 36px;
+  border-width: 1px;
+  box-shadow: none;
+}
+.cost-ap .ap-dot.num,
+.cost-box .pool-text {
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  -webkit-text-stroke: 3px #000;
+  paint-order: stroke fill;
+}
+.cost-ap .ap-dot.num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.cost-box .pool-text {
+  line-height: calc(var(--cost-h) - 2px);
+}
+.locked > span {
+  display: flex;
+  flex-direction: column;
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+.pair .panel {
+  margin: 0;
+  min-width: 0;
+}
+.effect-add {
+  flex-wrap: wrap;
+}
+.effect-add input {
+  flex: 1 1 80px;
+  min-width: 0;
+}
+.effect-add input[type='number'] {
+  flex: 0 1 64px;
+}
+@media (max-width: 600px) {
+  .pair {
+    grid-template-columns: 1fr;
+  }
 }

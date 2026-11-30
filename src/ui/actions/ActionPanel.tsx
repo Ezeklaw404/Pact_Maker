@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import type { Action } from '../reducer';
-import type { Campaign } from '../types';
-import { fromKey, keyOf, Modal } from './parts';
+import type { Action } from '../../reducer';
+import type { Campaign } from '../../types';
+import { fromKey, keyOf } from '../parts';
+import { PlayerChips } from './PlayerChips';
 
 interface Props {
   c: Campaign;
   initialPlayers: string[];
   dispatch: (a: Action) => void;
-  onClose: () => void;
+  onDone: () => void;
 }
 
 function toggle(set: Set<string>, key: string): Set<string> {
@@ -18,7 +19,7 @@ function toggle(set: Set<string>, key: string): Set<string> {
 }
 
 /** Award xp to several players and several stats/skills/techniques at once. */
-export function ActionModal({ c, initialPlayers, dispatch, onClose }: Props) {
+export function ActionPanel({ c, initialPlayers, dispatch, onDone }: Props) {
   const [players, setPlayers] = useState(new Set(initialPlayers));
   const [targets, setTargets] = useState(new Set<string>());
   const [base, setBase] = useState(1);
@@ -50,33 +51,15 @@ export function ActionModal({ c, initialPlayers, dispatch, onClose }: Props) {
     },
   ].filter((g) => g.items.length);
 
-  const apply = () => {
-    dispatch({ type: 'award', playerIds: [...players], targets: [...targets].map(fromKey), base });
-    onClose();
-  };
-
   return (
-    <Modal title="Perform action" onClose={onClose}>
+    <>
       <p className="hint">
         Pick who acted and what they used. Each gets {base} XP × their modifiers
         {c.combat ? ' (combat 3x is on)' : ''}. Locked skills and techniques are skipped.
       </p>
 
       <h4>Players</h4>
-      <div className="chips wrap">
-        {c.players.map((p) => (
-          <button
-            key={p.id}
-            className={`chip btn${players.has(p.id) ? ' on' : ''}`}
-            onClick={() => setPlayers(toggle(players, p.id))}
-          >
-            {p.name}
-          </button>
-        ))}
-        <button className="chip btn" onClick={() => setPlayers(new Set(c.players.map((p) => p.id)))}>
-          All
-        </button>
-      </div>
+      <PlayerChips c={c} value={players} onChange={setPlayers} />
 
       {groups.map((g) => (
         <div key={g.label}>
@@ -106,10 +89,17 @@ export function ActionModal({ c, initialPlayers, dispatch, onClose }: Props) {
             onChange={(e) => setBase(Math.max(0, Number(e.target.value) || 0))}
           />
         </label>
-        <button className="primary" disabled={!players.size || !targets.size || base <= 0} onClick={apply}>
+        <button
+          className="primary"
+          disabled={!players.size || !targets.size || base <= 0}
+          onClick={() => {
+            dispatch({ type: 'award', playerIds: [...players], targets: [...targets].map(fromKey), base });
+            onDone();
+          }}
+        >
           Apply to {players.size} player{players.size === 1 ? '' : 's'}
         </button>
       </div>
-    </Modal>
+    </>
   );
 }

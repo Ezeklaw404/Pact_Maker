@@ -1,8 +1,18 @@
 import type { ReactNode } from 'react';
-import type { Player } from '../types';
+import type { Player, PoolKey } from '../types';
 import { PoolBtns } from './PoolBtns';
 
-function PoolBar({ kind, label, cur, max }: { kind: 'hp' | 'mana'; label: string; cur: number; max: number }) {
+function PoolBar({
+  kind,
+  label,
+  cur,
+  max,
+}: {
+  kind: 'hp' | 'mana' | 'stamina';
+  label: string;
+  cur: number;
+  max: number;
+}) {
   const pct = max > 0 ? Math.max(0, Math.min(100, (cur / max) * 100)) : 0;
   return (
     <div className={`pool-bar ${kind}`} title={label}>
@@ -14,8 +24,6 @@ function PoolBar({ kind, label, cur, max }: { kind: 'hp' | 'mana'; label: string
   );
 }
 
-export type PoolKey = 'hp' | 'ap' | 'mana';
-
 function Row({ children, btns }: { children: ReactNode; btns?: ReactNode }) {
   return (
     <div className="vital-row">
@@ -25,7 +33,7 @@ function Row({ children, btns }: { children: ReactNode; btns?: ReactNode }) {
   );
 }
 
-/** HP, mana and AP. Pass onPool to add − / + (and max, with canMax) beside each and make AP dots clickable. */
+/** HP, mana, stamina and AP. Pass onPool to add − / + (and max, with canMax) beside each and make AP dots clickable. */
 export function Vitals({
   p,
   onPool,
@@ -44,6 +52,9 @@ export function Vitals({
       </Row>
       <Row btns={btns('mana')}>
         <PoolBar kind="mana" label="Mana" cur={p.mana.cur} max={p.mana.max} />
+      </Row>
+      <Row btns={btns('stamina')}>
+        <PoolBar kind="stamina" label="Stamina" cur={p.stamina.cur} max={p.stamina.max} />
       </Row>
       <Row btns={btns('ap')}>
         <div className="ap" aria-label={`AP ${p.ap.cur} of ${p.ap.max}`}>

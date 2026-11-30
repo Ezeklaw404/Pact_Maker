@@ -16,8 +16,12 @@ export function PlayerCard({ c, p, selected, onSelect, onOpen }: Props) {
   const race = c.races.find((r) => r.id === p.raceId)?.name;
   const fav = c.stats.find((s) => s.id === p.favoriteStatId)?.name;
 
+  const boost = p.boosts.reduce((m, b) => (b.on ? m * b.mult : m), 1);
   return (
-    <article className={`card${c.combat ? ' combat' : ''}${selected ? ' selected' : ''}`} onClick={onOpen}>
+    <article
+      className={`card${p.gmOnly ? ' monster' : ''}${c.combat ? ' combat' : ''}${selected ? ' selected' : ''}`}
+      onClick={onOpen}
+    >
       <header>
         <div>
           <h3>
@@ -26,7 +30,7 @@ export function PlayerCard({ c, p, selected, onSelect, onOpen }: Props) {
           <small>
             {race ?? 'No race'}
             {fav ? ` · ★ ${fav}` : ''}
-            {p.misc.on ? ` · boost ${p.misc.mult}x` : ''}
+            {boost !== 1 ? ` · boost ${boost}x` : ''}
           </small>
         </div>
         <input

@@ -51,7 +51,10 @@ export function FocusView({ c, p, dispatch, onBack, onToast }: Props) {
       <div className="panel settings">
         <label>
           Race
-          <select value={p.raceId ?? ''} onChange={(e) => dispatch({ type: 'setRace', playerId: p.id, raceId: e.target.value || null })}>
+          <select
+            value={p.raceId ?? ''}
+            onChange={(e) => dispatch({ type: 'setRace', playerId: p.id, raceId: e.target.value || null })}
+          >
             <option value="">None</option>
             {c.races.map((r) => (
               <option key={r.id} value={r.id}>
@@ -60,9 +63,15 @@ export function FocusView({ c, p, dispatch, onBack, onToast }: Props) {
             ))}
           </select>
         </label>
+        {c.races.find((r) => r.id === p.raceId)?.notes && (
+          <small className="muted">{c.races.find((r) => r.id === p.raceId)?.notes}</small>
+        )}
         <label>
           Favorite stat (2x)
-          <select value={p.favoriteStatId ?? ''} onChange={(e) => dispatch({ type: 'setFavorite', playerId: p.id, statId: e.target.value || null })}>
+          <select
+            value={p.favoriteStatId ?? ''}
+            onChange={(e) => dispatch({ type: 'setFavorite', playerId: p.id, statId: e.target.value || null })}
+          >
             <option value="">None</option>
             {c.stats
               .filter((s) => s.kind === 'primary')
@@ -73,19 +82,6 @@ export function FocusView({ c, p, dispatch, onBack, onToast }: Props) {
               ))}
           </select>
         </label>
-        <label className="inline">
-          <input type="checkbox" checked={p.misc.on} onChange={(e) => dispatch({ type: 'setMisc', playerId: p.id, on: e.target.checked })} />
-          Misc boost
-          <input
-            key={p.misc.mult}
-            type="number"
-            step="0.1"
-            min={0.1}
-            defaultValue={p.misc.mult}
-            onBlur={(e) => dispatch({ type: 'setMisc', playerId: p.id, mult: Number(e.target.value) })}
-          />
-          x
-        </label>
       </div>
 
       <PlayerSheet
@@ -94,6 +90,7 @@ export function FocusView({ c, p, dispatch, onBack, onToast }: Props) {
         permission="admin"
         onRequest={request}
         onToast={onToast}
+        targets={c.players.filter((x) => x.id !== p.id)}
         gm={{
           onLearn: (abilityId) => dispatch({ type: 'learn', playerId: p.id, abilityId }),
           onForget: (abilityId) => dispatch({ type: 'forget', playerId: p.id, abilityId }),

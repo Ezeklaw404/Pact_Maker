@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useStore } from './store';
-import { ActionModal } from './ui/ActionModal';
+import { ActionsModal } from './ui/actions/ActionsModal';
 import { FocusView } from './ui/FocusView';
-import { GrantModal } from './ui/GrantModal';
 import { Menu, type Tab } from './ui/Menu';
-import { PlayerCard } from './ui/PlayerCard';
 import { useHost } from './useHost';
-import { RestModal } from './ui/RestModal';
-
-type Modal = 'action' | 'grant' | 'rest' | null;
+import { Board } from './ui/Board';
 
 export function App() {
   const store = useStore();
@@ -18,7 +14,7 @@ export function App() {
   const [focusId, setFocusId] = useState<string | null>(null);
   const [selected, setSelected] = useState(new Set<string>());
   const [menu, setMenu] = useState<Tab | null>(null);
-  const [modal, setModal] = useState<Modal>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
@@ -51,12 +47,16 @@ export function App() {
   const focused = focusId ? c.players.find((p) => p.id === focusId) : undefined;
   const livePlayers = c.players.map((p) => p.id);
   const picked = [...selected].filter((id) => livePlayers.includes(id));
-  const modalPlayers = focused ? [focused.id] : picked.length ? picked : livePlayers;
+  const grantPlayers = picked.length ? picked : c.players.filter((p) => !p.gmOnly).map((p) => p.id);
+  const modalSelected = focused ? [focused.id] : picked;
+  const modalPlayers = modalSelected.length ? modalSelected : livePlayers;
 
-  const toggleSelect = (id: string) => {
+  const selectMany = (ids: string[], on: boolean) => {
     const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
+    for (const id of ids) {
+      if (on) next.add(id);
+      else next.delete(id);
+    }
     setSelected(next);
   };
 
@@ -76,11 +76,9 @@ export function App() {
         <button className={`toggle${c.combat ? ' on' : ''}`} onClick={() => dispatch({ type: 'toggleCombat' })}>
           ⚔ Combat {c.combat ? 'ON · 3x' : 'off'}
         </button>
-        <button className="primary" onClick={() => setModal('action')}>
-          Action
+        <button className="primary" onClick={() => setActionsOpen(true)}>
+          Actions{modalSelected.length > 0 ? ` (${modalSelected.length})` : ''}
         </button>
-        <button onClick={() => setModal('grant')}>Grant XP</button>
-        <button onClick={() => setModal('rest')}>Rest</button>
         <button className="icon" onClick={undo} disabled={!store.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
           ↶
         </button>
@@ -102,18 +100,15 @@ export function App() {
         ) : (
           <>
             {c.players.length === 0 && <p className="empty">No players yet. Add some in the menu → Players.</p>}
-            <div className="grid">
-              {c.players.map((p) => (
-                <PlayerCard
-                  key={p.id}
-                  c={c}
-                  p={p}
-                  selected={selected.has(p.id)}
-                  onSelect={() => toggleSelect(p.id)}
-                  onOpen={() => setFocusId(p.id)}
-                />
-              ))}
-            </div>
+            <Board
+              key={c.id}
+              c={c}
+              dispatch={dispatch}
+              selected={selected}
+              onSelectMany={selectMany}
+              onClear={() => setSelected(new Set())}
+              onOpen={setFocusId}
+            />
           </>
         )}
       </main>
@@ -153,14 +148,15 @@ export function App() {
           host={host}
         />
       )}
-      {modal === 'action' && (
-        <ActionModal c={c} initialPlayers={modalPlayers} dispatch={dispatch} onClose={() => setModal(null)} />
-      )}
-      {modal === 'grant' && (
-        <GrantModal c={c} initialPlayers={modalPlayers} dispatch={dispatch} onClose={() => setModal(null)} />
-      )}
-      {modal === 'rest' && (
-        <RestModal c={c} initialPlayers={modalPlayers} dispatch={dispatch} onClose={() => setModal(null)} />
+      {actionsOpen && (
+        <ActionsModal
+          c={c}
+          selected={modalSelected}
+          actors={modalPlayers}
+          grantDefault={grantPlayers}
+          dispatch={dispatch}
+          onClose={() => setActionsOpen(false)}
+        />
       )}
     </div>
   );

@@ -2,9 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { newCampaign } from '../defaults';
 import { reduce } from '../reducer';
-import { ActionModal } from './ActionModal';
+import { ActionsModal } from './actions/ActionsModal';
 import { FocusView } from './FocusView';
-import { GrantModal } from './GrantModal';
 import { Menu } from './Menu';
 import { PlayerCard } from './PlayerCard';
 import type { HostApi } from '../useHost';
@@ -52,10 +51,11 @@ describe('screens render without crashing', () => {
 
   it('modals and menu render', () => {
     const ids = c.players.map((x) => x.id);
-    expect(renderToString(<ActionModal c={c} initialPlayers={ids} dispatch={noop} onClose={noop} />)).toContain(
-      'Perform action',
-    );
-    expect(renderToString(<GrantModal c={c} initialPlayers={ids} dispatch={noop} onClose={noop} />)).toContain('Grant');
+    expect(
+      renderToString(
+        <ActionsModal c={c} selected={ids} actors={ids} grantDefault={[]} dispatch={noop} onClose={noop} />,
+      ),
+    ).toContain('Grant XP');
     expect(
       renderToString(
         <Menu

@@ -1,4 +1,7 @@
+import { UNGROUPED } from './groups';
 import type { AbilityDef, Campaign, Player, StatDef } from './types';
+import { opaqueIds } from './ids';
+import { applyRacePresets } from './races';
 import { uid } from './xp';
 
 export const DEFAULT_STATS: StatDef[] = [
@@ -32,6 +35,7 @@ export const DEFAULT_ABILITIES: AbilityDef[] = [
     unlock: 'auto',
     apCost: 6,
     manaCost: 10,
+    staminaCost: 0,
     notes:
       'A massive blast of fire scorching everything in the area: Takes 2 rounds to cast, does 20 damage to everything in a 20 ft radius ',
   },
@@ -44,6 +48,7 @@ export const DEFAULT_ABILITIES: AbilityDef[] = [
     unlock: 'auto',
     apCost: 2,
     manaCost: 0,
+    staminaCost: 0,
     notes: 'A basic strike with the sword. Dmg = 1d6 +force',
   },
   {
@@ -55,6 +60,7 @@ export const DEFAULT_ABILITIES: AbilityDef[] = [
     unlock: 'dm',
     apCost: 0,
     manaCost: 0,
+    staminaCost: 0,
     notes: '',
   },
   {
@@ -66,6 +72,7 @@ export const DEFAULT_ABILITIES: AbilityDef[] = [
     unlock: 'auto',
     apCost: 3,
     manaCost: 0,
+    staminaCost: 0,
     notes: 'Two swift strikes - dmg = 1d6 + force, across 2 rolls',
   },
   {
@@ -77,6 +84,7 @@ export const DEFAULT_ABILITIES: AbilityDef[] = [
     unlock: 'auto',
     apCost: 5,
     manaCost: 0,
+    staminaCost: 0,
     notes: 'Puts everything into a powerful swing: Dmg = (2d6 + force*2)',
   },
   {
@@ -88,6 +96,7 @@ export const DEFAULT_ABILITIES: AbilityDef[] = [
     unlock: 'auto',
     apCost: 3,
     manaCost: 0,
+    staminaCost: 0,
     notes:
       'A powerful, sweeping stroke that may hit two opponents at once: Dmg = (1d6+Force*2) to two adjacent targets',
   },
@@ -101,36 +110,36 @@ export function newPlayer(name: string): Player {
     stats: {},
     abilities: {},
     favoriteStatId: null,
-    misc: { on: false, mult: 1.5 },
+    boosts: [],
     hp: { cur: 10, max: 10 },
     ap: { cur: 3, max: 6 },
     mana: { cur: 10, max: 10 },
+    stamina: { cur: 10, max: 10 },
     spendableXp: 0,
+    upkeepAp: 3,
+    mods: [],
   };
 }
 
 export function newCampaign(name = 'New Campaign', withPlayers = false): Campaign {
   const now = Date.now();
-  return {
+  const campaign: Campaign = {
     id: uid(),
     name,
     rules: { baseXp: 10, growth: 2, techniqueCap: 5, dice: '3d6' },
     combat: false,
     stats: structuredClone(DEFAULT_STATS),
-    races: [
-      { id: 'human', name: 'Human', notes: 'Increase all skill growth by 20%' },
-      { id: 'elf', name: 'Elf', notes: 'Quadruples mana pool. 20% increase in Will and Skill' },
-      {
-        id: 'dwarf',
-        name: 'Dwarf',
-        notes: 'Reduces all damage taken by half and doubles all toughness exp. Increases exp of Favored stat by 20%',
-      },
-    ],
+    races: [],
     abilities: structuredClone(DEFAULT_ABILITIES),
     players: withPlayers ? [newPlayer('Player 1'), newPlayer('Player 2'), newPlayer('Player 3')] : [],
+    groups: [],
+    groupOrder: [UNGROUPED],
+    templates: [],
+    party: { show: true, bars: { hp: true, mana: true, stamina: true, ap: true } },
     log: [],
     rulesText: '# House rules\n\nWrite or import your rules here (Markdown or plain text).',
     createdAt: now,
     updatedAt: now,
   };
+  return applyRacePresets(opaqueIds(campaign));
 }

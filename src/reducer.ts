@@ -1,5 +1,7 @@
-import type { AbilityDef, Campaign, Player, StatKind, Target } from './types';
+import { sectionOrder, UNGROUPED } from './groups';
+import type { AbilityDef, Campaign, PartyView, Player, PoolKey, StatKind, Target, Template } from './types';
 import { newPlayer } from './defaults';
+import { damageTaken, manaCost } from './races';
 import {
   canSpendOn,
   clampAbilityXp,
@@ -10,21 +12,30 @@ import {
   spendRoom,
   targetName,
   uid,
+  useBlocker,
 } from './xp';
 export type Action =
   | { type: 'award'; playerIds: string[]; targets: Target[]; base: number }
   | { type: 'setXp'; playerId: string; target: Target; xp: number }
   | { type: 'grantSpendable'; playerIds: string[]; amount: number }
-  | { type: 'rest'; playerIds: string[]; hpPct: number; manaPct: number; ap: number }
+  | { type: 'rest'; playerIds: string[]; hpPct: number; manaPct: number; staminaPct: number; ap: number }
   | { type: 'spend'; playerId: string; target: Target; amount: number }
   | { type: 'toggleCombat' }
   | { type: 'setFavorite'; playerId: string; statId: string | null }
-  | { type: 'setMisc'; playerId: string; on?: boolean; mult?: number }
-  | { type: 'setPool'; playerId: string; pool: 'hp' | 'ap' | 'mana'; cur?: number; max?: number }
+  | { type: 'addBoost'; playerId: string; name: string; mult: number }
+  | { type: 'toggleBoost'; playerId: string; boostId: string }
+  | { type: 'removeBoost'; playerId: string; boostId: string }
+  | { type: 'setPool'; playerId: string; pool: PoolKey; cur?: number; max?: number }
   | { type: 'addPlayer'; name: string; gmOnly?: boolean }
   | { type: 'removePlayer'; playerId: string }
   | { type: 'renamePlayer'; playerId: string; name: string }
   | { type: 'setRace'; playerId: string; raceId: string | null }
+  | { type: 'use'; playerId: string; abilityId: string; targetIds?: string[]; damage?: number }
+  | { type: 'upkeep'; playerIds: string[] }
+  | { type: 'addMod'; playerId: string; name: string; value: number }
+  | { type: 'toggleMod'; playerId: string; modId: string }
+  | { type: 'removeMod'; playerId: string; modId: string }
+  | { type: 'setParty'; party: Partial<Pick<PartyView, 'show'>> & { bars?: Partial<PartyView['bars']> } }
   | { type: 'learn'; playerId: string; abilityId: string }
   | { type: 'forget'; playerId: string; abilityId: string }
   | { type: 'addStat'; name: string; kind: StatKind; parentId?: string }
@@ -38,22 +49,19 @@ export type Action =
   | { type: 'deleteStat'; id: string }
   | { type: 'deleteRace'; id: string }
   | { type: 'deleteAbility'; id: string }
+  | { type: 'duplicate'; playerIds: string[]; count: number }
+  | { type: 'addGroup'; name: string }
+  | { type: 'renameGroup'; groupId: string; name: string }
+  | { type: 'removeGroup'; groupId: string }
+  | { type: 'placeCards'; playerIds: string[]; groupId: string | null; beforeId?: string | null }
+  | { type: 'newGroup'; playerIds: string[]; name?: string; after?: string }
+  | { type: 'moveSection'; id: string; beforeId: string | null }
+  | { type: 'saveTemplate'; playerIds: string[] }
+  | { type: 'spawnTemplate'; templateId: string; count: number; groupId?: string | null }
+  | { type: 'removeTemplate'; templateId: string }
   | { type: 'renameCampaign'; name: string };
 
 const MAX_LOG = 500;
-
-function slug(name: string, taken: string[]): string {
-  const base =
-    name
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'item';
-  let id = base;
-  let n = 2;
-  while (taken.includes(id)) id = `${base}-${n++}`;
-  return id;
-}
 
 function log(c: Campaign, text: string) {
   c.log.push({ id: uid(), ts: Date.now(), text });
@@ -78,7 +86,80 @@ function currentXp(p: Player, t: Target): number {
   return t.type === 'stat' ? (p.stats[t.id] ?? 0) : (p.abilities[t.id] ?? 0);
 }
 
-/** Pure: returns a new campaign, or the same object if nothing changed. */
+function applyAward(c: Campaign, p: Player, targets: Target[], base: number): string[] {
+  const parts: string[] = [];
+  for (const t of targets) {
+    if (t.type === 'ability') {
+      const def = c.abilities.find((a) => a.id === t.id);
+      if (!def || !isUnlocked(c, p, def)) continue;
+    }
+    const gain = round4(base * multiplier(c, p, t));
+    if (gain === 0) continue;
+    addToTarget(c, p, t, gain);
+    parts.push(`${targetName(c, t)} +${gain}`);
+    if (t.type === 'ability') {
+      const def = c.abilities.find((a) => a.id === t.id);
+      const linked = new Set([...(def ? [def.statId] : []), ...Object.keys(def?.requires ?? {})]);
+      for (const id of linked) {
+        const isStat = c.stats.some((x) => x.id === id);
+        const other = isStat ? null : c.abilities.find((a) => a.id === id);
+        if (!isStat && (!other || !isUnlocked(c, p, other))) continue;
+        const lt: Target = { type: isStat ? 'stat' : 'ability', id };
+        const g = round4(base * multiplier(c, p, lt));
+        if (g === 0) continue;
+        addToTarget(c, p, lt, g);
+        parts.push(`${targetName(c, lt)} +${g}`);
+      }
+    }
+  }
+  return parts;
+}
+
+const POOL_LABEL: Record<PoolKey, string> = { hp: 'HP', ap: 'AP', mana: 'Mana', stamina: 'Stamina' };
+
+const baseName = (name: string) => name.replace(/\s+\d+$/, '');
+const clampCount = (n: number) => Math.max(1, Math.min(50, Math.floor(n) || 1));
+
+function nextNames(c: Campaign, base: string, count: number): string[] {
+  const re = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?: (\\d+))?$`);
+  const nums = c.players.flatMap((p) => {
+    const m = p.name.match(re);
+    return m ? [m[1] ? Number(m[1]) : 1] : [];
+  });
+  if (!nums.length && count === 1) return [base];
+  const start = Math.max(0, ...nums) + 1;
+  return Array.from({ length: count }, (_, i) => `${base} ${start + i}`);
+}
+
+const copyBase = (p: Player) => (p.gmOnly ? baseName(p.name) : `${p.name} (copy)`);
+
+function insertSection(c: Campaign, id: string, after?: string) {
+  const order = sectionOrder(c).filter((x) => x !== id);
+  const i = after ? order.indexOf(after) : -1;
+  if (i >= 0) order.splice(i + 1, 0, id);
+  else if (order[order.length - 1] === UNGROUPED) order.splice(order.length - 1, 0, id);
+  else order.push(id);
+  c.groupOrder = order;
+}
+
+function sheetOf(p: Player): Template['sheet'] {
+  const { id, name, gmOnly, groupId, ...sheet } = structuredClone(p);
+  return sheet;
+}
+
+function spawn(c: Campaign, sheet: Template['sheet'], base: string, count: number, groupId?: string | null): string[] {
+  const names = nextNames(c, base, count);
+  for (const name of names) {
+    const p: Player = { ...structuredClone(sheet), id: uid(), name, gmOnly: true };
+    p.hp.cur = p.hp.max;
+    p.ap.cur = p.ap.max;
+    p.mana.cur = p.mana.max;
+    if (groupId && c.groups.some((g) => g.id === groupId)) p.groupId = groupId;
+    c.players.push(p);
+  }
+  return names;
+}
+
 export function reduce(prev: Campaign, action: Action): Campaign {
   const c = structuredClone(prev);
   c.updatedAt = Date.now();
@@ -89,30 +170,7 @@ export function reduce(prev: Campaign, action: Action): Campaign {
       for (const pid of action.playerIds) {
         const p = findPlayer(c, pid);
         if (!p) continue;
-        const parts: string[] = [];
-        for (const t of action.targets) {
-          if (t.type === 'ability') {
-            const def = c.abilities.find((a) => a.id === t.id);
-            if (!def || !isUnlocked(c, p, def)) continue;
-          }
-          const mult = multiplier(c, p, t);
-          const gain = round4(action.base * mult);
-          if (gain === 0) continue;
-          addToTarget(c, p, t, gain);
-          parts.push(`${targetName(c, t)} +${gain}`);
-          // A technique also trains every stat it requires.
-          if (t.type === 'ability') {
-            const def = c.abilities.find((a) => a.id === t.id);
-            for (const statId of Object.keys(def?.requires ?? {})) {
-              if (!c.stats.some((x) => x.id === statId)) continue;
-              const st: Target = { type: 'stat', id: statId };
-              const g = round4(action.base * multiplier(c, p, st));
-              if (g === 0) continue;
-              addToTarget(c, p, st, g);
-              parts.push(`${targetName(c, st)} +${g}`);
-            }
-          }
-        }
+        const parts = applyAward(c, p, action.targets, action.base);
         if (parts.length) {
           log(c, `${p.name}: ${parts.join(', ')}`);
           changed = true;
@@ -163,6 +221,110 @@ export function reduce(prev: Campaign, action: Action): Campaign {
       log(c, `${p.name} spent ${used} XP on ${targetName(c, action.target)} (+${gain})`);
       return c;
     }
+    case 'duplicate': {
+      const count = clampCount(action.count);
+      const names: string[] = [];
+      for (const pid of action.playerIds) {
+        const p = findPlayer(c, pid);
+        if (p) names.push(...spawn(c, sheetOf(p), copyBase(p), count, p.groupId));
+      }
+      if (!names.length) return prev;
+      log(c, `Copied: ${names.join(', ')}`);
+      return c;
+    }
+
+    case 'addGroup': {
+      const name = action.name.trim();
+      if (!name) return prev;
+      const id = uid();
+      c.groups.push({ id, name });
+      insertSection(c, id);
+      return c;
+    }
+
+    case 'renameGroup': {
+      const g = c.groups.find((x) => x.id === action.groupId);
+      const name = action.name.trim();
+      if (!g || !name || name === g.name) return prev;
+      g.name = name;
+      return c;
+    }
+
+    case 'removeGroup': {
+      if (!c.groups.some((g) => g.id === action.groupId)) return prev;
+      c.groups = c.groups.filter((g) => g.id !== action.groupId);
+      c.groupOrder = sectionOrder(c);
+      for (const p of c.players) if (p.groupId === action.groupId) delete p.groupId;
+      return c;
+    }
+
+    case 'placeCards': {
+      if (action.groupId && !c.groups.some((g) => g.id === action.groupId)) return prev;
+      const moved = c.players.filter((p) => action.playerIds.includes(p.id));
+      if (!moved.length) return prev;
+      const before = c.players.map((p) => `${p.id}:${p.groupId ?? ''}`).join();
+      const rest = c.players.filter((p) => !action.playerIds.includes(p.id));
+      for (const p of moved) {
+        if (action.groupId) p.groupId = action.groupId;
+        else delete p.groupId;
+      }
+      const at = action.beforeId ? rest.findIndex((p) => p.id === action.beforeId) : -1;
+      rest.splice(at < 0 ? rest.length : at, 0, ...moved);
+      c.players = rest;
+      return c.players.map((p) => `${p.id}:${p.groupId ?? ''}`).join() === before ? prev : c;
+    }
+
+    case 'newGroup': {
+      const members = action.playerIds.map((id) => findPlayer(c, id)).filter((p): p is Player => !!p);
+      const name = action.name?.trim() || `Group ${c.groups.length + 1}`;
+      const group = { id: uid(), name };
+      c.groups.push(group);
+      insertSection(c, group.id, action.after);
+      for (const p of members) p.groupId = group.id;
+      return c;
+    }
+
+    case 'moveSection': {
+      const order = sectionOrder(c);
+      if (!order.includes(action.id) || action.id === action.beforeId) return prev;
+      const rest = order.filter((x) => x !== action.id);
+      const at = action.beforeId ? rest.indexOf(action.beforeId) : -1;
+      rest.splice(at < 0 ? rest.length : at, 0, action.id);
+      if (rest.join() === order.join()) return prev;
+      c.groupOrder = rest;
+      return c;
+    }
+
+    case 'saveTemplate': {
+      const saved: string[] = [];
+      for (const pid of action.playerIds) {
+        const p = findPlayer(c, pid);
+        if (!p) continue;
+        const name = p.gmOnly ? baseName(p.name) : p.name;
+        const t: Template = { id: uid(), name, sheet: sheetOf(p) };
+        const i = c.templates.findIndex((x) => x.name === name);
+        if (i >= 0) c.templates[i] = { ...t, id: c.templates[i].id };
+        else c.templates.push(t);
+        saved.push(name);
+      }
+      if (!saved.length) return prev;
+      log(c, `Template saved: ${saved.join(', ')}`);
+      return c;
+    }
+
+    case 'spawnTemplate': {
+      const t = c.templates.find((x) => x.id === action.templateId);
+      if (!t) return prev;
+      const names = spawn(c, t.sheet, t.name, clampCount(action.count), action.groupId);
+      log(c, `Spawned ${names.join(', ')}`);
+      return c;
+    }
+
+    case 'removeTemplate': {
+      if (!c.templates.some((t) => t.id === action.templateId)) return prev;
+      c.templates = c.templates.filter((t) => t.id !== action.templateId);
+      return c;
+    }
 
     case 'toggleCombat': {
       c.combat = !c.combat;
@@ -182,12 +344,26 @@ export function reduce(prev: Campaign, action: Action): Campaign {
       return c;
     }
 
-    case 'setMisc': {
+    case 'addBoost': {
+      const p = findPlayer(c, action.playerId);
+      const name = action.name.trim();
+      if (!p || !name || !(action.mult > 0)) return prev;
+      p.boosts.push({ id: uid(), name, mult: action.mult, on: true });
+      log(c, `${p.name}: boost ${name} (${action.mult}x)`);
+      return c;
+    }
+
+    case 'toggleBoost': {
+      const b = findPlayer(c, action.playerId)?.boosts.find((x) => x.id === action.boostId);
+      if (!b) return prev;
+      b.on = !b.on;
+      return c;
+    }
+
+    case 'removeBoost': {
       const p = findPlayer(c, action.playerId);
       if (!p) return prev;
-      if (action.on !== undefined) p.misc.on = action.on;
-      if (action.mult !== undefined && action.mult > 0) p.misc.mult = action.mult;
-      log(c, `${p.name}: misc boost ${p.misc.on ? `on (${p.misc.mult}x)` : 'off'}`);
+      p.boosts = p.boosts.filter((x) => x.id !== action.boostId);
       return c;
     }
 
@@ -198,10 +374,7 @@ export function reduce(prev: Campaign, action: Action): Campaign {
       if (action.max !== undefined) pool.max = Math.max(0, Math.round(action.max));
       if (action.cur !== undefined) pool.cur = Math.round(action.cur);
       pool.cur = Math.max(0, Math.min(pool.cur, pool.max));
-      log(
-        c,
-        `${p.name}:   ${action.pool === 'hp' ? 'HP' : action.pool === 'ap' ? 'AP' : 'Mana'} ${pool.cur}/${pool.max}`,
-      );
+      log(c, `${p.name}: ${POOL_LABEL[action.pool]} ${pool.cur}/${pool.max}`);
       return c;
     }
 
@@ -214,11 +387,15 @@ export function reduce(prev: Campaign, action: Action): Campaign {
           (pool.cur = Math.min(pool.max, pool.cur + Math.ceil((pool.max * Math.max(0, pct)) / 100)));
         gain(p.hp, action.hpPct);
         gain(p.mana, action.manaPct);
+        gain(p.stamina, action.staminaPct);
         p.ap.cur = Math.min(p.ap.max, p.ap.cur + Math.max(0, Math.round(action.ap)));
         names.push(p.name);
       }
       if (!names.length) return prev;
-      log(c, `Rest (${action.hpPct}% HP, ${action.manaPct}% mana, +${action.ap} AP): ${names.join(', ')}`);
+      log(
+        c,
+        `Rest (${action.hpPct}% HP, ${action.manaPct}% mana, ${action.staminaPct}% stamina, +${action.ap} AP): ${names.join(', ')}`,
+      );
       return c;
     }
 
@@ -257,6 +434,80 @@ export function reduce(prev: Campaign, action: Action): Campaign {
       return c;
     }
 
+    case 'use': {
+      const p = findPlayer(c, action.playerId);
+      const def = c.abilities.find((a) => a.id === action.abilityId);
+      if (!p || !def || def.kind !== 'technique' || !isUnlocked(c, p, def) || useBlocker(c, p, def)) return prev;
+      p.ap.cur -= def.apCost;
+      const mana = manaCost(c, p, def);
+      p.mana.cur -= mana;
+      p.stamina.cur -= def.staminaCost;
+      const cost = [
+        def.apCost ? `${def.apCost} AP` : '',
+        mana ? `${mana} mana` : '',
+        def.staminaCost ? `${def.staminaCost} stamina` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      const parts = applyAward(c, p, [{ type: 'ability', id: def.id }], Math.max(1, def.apCost));
+      const dmg = Math.max(0, Math.round(action.damage ?? 0));
+      const hit: string[] = [];
+      for (const tid of action.targetIds ?? []) {
+        const t = findPlayer(c, tid);
+        if (!t || !dmg) continue;
+        const taken = damageTaken(c, t, dmg);
+        t.hp.cur = Math.max(0, t.hp.cur - taken);
+        hit.push(`${t.name} -${taken} HP`);
+      }
+      log(
+        c,
+        `${p.name} used ${def.name}${cost ? ` (-${cost})` : ''}${parts.length ? `: ${parts.join(', ')}` : ''}${hit.length ? ` | ${hit.join(', ')}` : ''}`,
+      );
+      return c;
+    }
+
+    case 'upkeep': {
+      const names: string[] = [];
+      for (const pid of action.playerIds) {
+        const p = findPlayer(c, pid);
+        if (!p) continue;
+        p.ap.cur = Math.min(p.ap.max, p.ap.cur + Math.max(0, p.upkeepAp));
+        names.push(p.name);
+      }
+      if (!names.length) return prev;
+      log(c, `Upkeep (AP restored): ${names.join(', ')}`);
+      return c;
+    }
+
+    case 'addMod': {
+      const p = findPlayer(c, action.playerId);
+      const name = action.name.trim();
+      if (!p || !name || !Number.isFinite(action.value)) return prev;
+      p.mods.push({ id: uid(), name, value: action.value, on: true });
+      return c;
+    }
+
+    case 'toggleMod': {
+      const m = findPlayer(c, action.playerId)?.mods.find((x) => x.id === action.modId);
+      if (!m) return prev;
+      m.on = !m.on;
+      return c;
+    }
+
+    case 'removeMod': {
+      const p = findPlayer(c, action.playerId);
+      if (!p) return prev;
+      p.mods = p.mods.filter((x) => x.id !== action.modId);
+      return c;
+    }
+
+    case 'setParty': {
+      const { bars, ...rest } = action.party;
+      Object.assign(c.party, rest);
+      if (bars) Object.assign(c.party.bars, bars);
+      return c;
+    }
+
     case 'learn': {
       const p = findPlayer(c, action.playerId);
       const def = c.abilities.find((a) => a.id === action.abilityId);
@@ -278,10 +529,7 @@ export function reduce(prev: Campaign, action: Action): Campaign {
     case 'addStat': {
       const name = action.name.trim();
       if (!name) return prev;
-      const id = slug(
-        name,
-        c.stats.map((s) => s.id),
-      );
+      const id = uid();
       const parentId =
         action.kind === 'secondary' && c.stats.some((s) => s.id === action.parentId && s.kind === 'primary')
           ? action.parentId
@@ -295,12 +543,10 @@ export function reduce(prev: Campaign, action: Action): Campaign {
       const name = action.name.trim();
       if (!name) return prev;
       c.races.push({
-        id: slug(
-          name,
-          c.races.map((r) => r.id),
-        ),
+        id: uid(),
         name,
         notes: '',
+        effects: [],
       });
       log(c, `New race: ${name}`);
       return c;
@@ -312,10 +558,7 @@ export function reduce(prev: Campaign, action: Action): Campaign {
       c.abilities.push({
         ...action.def,
         name,
-        id: slug(
-          name,
-          c.abilities.map((a) => a.id),
-        ),
+        id: uid(),
       });
       log(c, `New ${action.def.kind}: ${name}`);
       return c;
@@ -400,6 +643,7 @@ export function reduce(prev: Campaign, action: Action): Campaign {
       if (!a) return prev;
       c.abilities = c.abilities.filter((x) => x.id !== a.id);
       for (const p of c.players) delete p.abilities[a.id];
+      for (const x of c.abilities) delete x.requires[a.id];
       log(c, `Deleted ${a.kind}: ${a.name}`);
       return c;
     }

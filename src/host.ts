@@ -2,7 +2,7 @@ import type { Permission, PlayerRequest, ToPlayer } from './protocol';
 import type { Action } from './reducer';
 import type { Campaign, Player, Target } from './types';
 import { viewFor } from './view';
-import { canSpendOn, isUnlocked, levelToXp, SPEND_AMOUNT } from './xp';
+import { canSpendOn, isUnlocked, levelToXp, SPEND_AMOUNT, useBlocker } from './xp';
 
 /** One connected player, as the host sees them. */
 export interface Session {
@@ -45,7 +45,7 @@ export function parseRequest(data: unknown): PlayerRequest | null {
     return { type: 'award', targets };
   }
 
-  if (r.type === 'pool' && (r.pool === 'hp' || r.pool === 'ap' || r.pool === 'mana')) {
+  if (r.type === 'pool' && (r.pool === 'hp' || r.pool === 'ap' || r.pool === 'mana' || r.pool === 'stamina')) {
     const out: PlayerRequest = { type: 'pool', pool: r.pool };
     if (r.cur !== undefined) {
       const cur = num(r.cur, -1e6, 1e6);
@@ -63,6 +63,40 @@ export function parseRequest(data: unknown): PlayerRequest | null {
   if (r.type === 'spend') {
     const target = parseTarget(r.target);
     return target ? { type: 'spend', target } : null;
+  }
+  if (r.type === 'use' && typeof r.abilityId === 'string' && r.abilityId.length <= 64) {
+    const out: PlayerRequest = { type: 'use', abilityId: r.abilityId };
+    if (r.targetIds !== undefined) {
+      if (!Array.isArray(r.targetIds) || r.targetIds.length > 20) return null;
+      if (!r.targetIds.every((id: unknown) => typeof id === 'string' && id.length <= 64)) return null;
+      out.targetIds = r.targetIds;
+    }
+    if (r.damage !== undefined) {
+      const damage = num(r.damage, 0, 10000);
+      if (damage === null) return null;
+      out.damage = damage;
+    }
+    return out;
+  }
+  if (r.type === 'boost') {
+    if (r.op === 'add' && typeof r.name === 'string' && r.name.trim() && r.name.length <= 40) {
+      const mult = num(r.mult, 0.01, 100);
+      return mult === null ? null : { type: 'boost', op: 'add', name: r.name.trim(), mult };
+    }
+    if ((r.op === 'toggle' || r.op === 'remove') && typeof r.boostId === 'string' && r.boostId.length <= 64) {
+      return { type: 'boost', op: r.op, boostId: r.boostId };
+    }
+    return null;
+  }
+  if (r.type === 'mod') {
+    if (r.op === 'add' && typeof r.name === 'string' && r.name.trim() && r.name.length <= 40) {
+      const value = num(r.value, -1000, 1000);
+      return value === null ? null : { type: 'mod', op: 'add', name: r.name.trim(), value };
+    }
+    if ((r.op === 'toggle' || r.op === 'remove') && typeof r.modId === 'string' && r.modId.length <= 64) {
+      return { type: 'mod', op: r.op, modId: r.modId };
+    }
+    return null;
   }
   if (r.type === 'setLevel') {
     const target = parseTarget(r.target);
@@ -82,10 +116,10 @@ export function authorize(c: Campaign, s: Session, req: PlayerRequest): Decision
 }
 
 export function gmDecide(c: Campaign, mine: Player, req: PlayerRequest): Decision {
-  return decide(c, mine, 'admin', req);
+  return decide(c, mine, 'admin', req, true);
 }
 
-function decide(c: Campaign, mine: Player, permission: Permission, req: PlayerRequest): Decision {
+function decide(c: Campaign, mine: Player, permission: Permission, req: PlayerRequest, gm = false): Decision {
   switch (req.type) {
     case 'award': {
       if (permission !== 'admin')
@@ -110,6 +144,29 @@ function decide(c: Campaign, mine: Player, permission: Permission, req: PlayerRe
         return { ok: false, reason: 'You cannot spend points there.' };
       }
       return { ok: true, action: { type: 'spend', playerId: mine.id, target: req.target, amount: SPEND_AMOUNT } };
+    }
+    case 'use': {
+      if (permission === 'view') return { ok: false, reason: 'You have view-only access.' };
+      const def = c.abilities.find((a) => a.id === req.abilityId);
+      if (!def || def.kind !== 'technique' || !isUnlocked(c, mine, def))
+        return { ok: false, reason: 'You cannot use that.' };
+      const blocked = useBlocker(c, mine, def);
+      if (blocked) return { ok: false, reason: blocked };
+      const targetIds = (req.targetIds ?? []).filter((id) => c.players.some((p) => p.id === id && (gm || !p.gmOnly)));
+      const damage = targetIds.length ? req.damage : undefined;
+      return { ok: true, action: { type: 'use', playerId: mine.id, abilityId: def.id, targetIds, damage } };
+    }
+    case 'boost': {
+      if (!gm) return { ok: false, reason: 'Only the GM can change boosts.' };
+      if (req.op === 'add') return { ok: true, action: { type: 'addBoost', playerId: mine.id, name: req.name, mult: req.mult } };
+      const type = req.op === 'toggle' ? 'toggleBoost' : 'removeBoost';
+      return { ok: true, action: { type, playerId: mine.id, boostId: req.boostId } };
+    }
+    case 'mod': {
+      if (permission === 'view') return { ok: false, reason: 'You have view-only access.' };
+      if (req.op === 'add') return { ok: true, action: { type: 'addMod', playerId: mine.id, name: req.name, value: req.value } };
+      const type = req.op === 'toggle' ? 'toggleMod' : 'removeMod';
+      return { ok: true, action: { type, playerId: mine.id, modId: req.modId } };
     }
     case 'setLevel': {
       if (permission !== 'admin') return { ok: false, reason: 'Only admins can edit XP.' };

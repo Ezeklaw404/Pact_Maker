@@ -1,42 +1,27 @@
 import { useState } from 'react';
-import type { Action } from '../reducer';
-import type { Campaign } from '../types';
-import { Modal } from './parts';
+import type { Action } from '../../reducer';
+import type { Campaign } from '../../types';
+import { PlayerChips } from './PlayerChips';
 
 interface Props {
   c: Campaign;
   initialPlayers: string[];
   dispatch: (a: Action) => void;
-  onClose: () => void;
+  onDone: () => void;
 }
 
 /** Hand out generic spendable xp (e.g. end of session). */
-export function GrantModal({ c, initialPlayers, dispatch, onClose }: Props) {
+export function GrantPanel({ c, initialPlayers, dispatch, onDone }: Props) {
+  const regular = c.players.filter((p) => !p.gmOnly).map((p) => p.id);
   const [players, setPlayers] = useState(new Set(initialPlayers));
   const [amount, setAmount] = useState(10);
 
-  const flip = (id: string) => {
-    const next = new Set(players);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setPlayers(next);
-  };
-
   return (
-    <Modal title="Grant spendable XP" onClose={onClose}>
+    <>
       <p className="hint">
         Players spend this on secondary stats, skills and techniques (not primary stats). Modifiers do not apply.
       </p>
-      <div className="chips wrap">
-        {c.players.map((p) => (
-          <button key={p.id} className={`chip btn${players.has(p.id) ? ' on' : ''}`} onClick={() => flip(p.id)}>
-            {p.name}
-          </button>
-        ))}
-        <button className="chip btn" onClick={() => setPlayers(new Set(c.players.map((p) => p.id)))}>
-          All
-        </button>
-      </div>
+      <PlayerChips c={c} value={players} onChange={setPlayers} allIds={regular} />
       <div className="modal-foot">
         <label>
           XP each
@@ -47,12 +32,12 @@ export function GrantModal({ c, initialPlayers, dispatch, onClose }: Props) {
           disabled={!players.size || amount === 0}
           onClick={() => {
             dispatch({ type: 'grantSpendable', playerIds: [...players], amount });
-            onClose();
+            onDone();
           }}
         >
           Grant
         </button>
       </div>
-    </Modal>
+    </>
   );
 }

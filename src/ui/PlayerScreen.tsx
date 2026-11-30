@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Permission, PlayerRequest } from '../protocol';
 import type { PlayerView } from '../view';
 import { renderMarkdown } from './parts';
+import { MiniBars } from './MiniBars';
 import { PlayerSheet } from './PlayerSheet';
 
 interface Props {
@@ -23,7 +24,8 @@ export function PlayerScreen({ view, permission, notice, onRequest, onLeave }: P
   }, [rolled]);
 
   const me = view.me;
-  const race = view.races.find((r) => r.id === me?.raceId)?.name;
+  const raceDef = view.races.find((r) => r.id === me?.raceId);
+  const race = raceDef?.name;
   const fav = view.stats.find((s) => s.id === me?.favoriteStatId)?.name;
 
   return (
@@ -31,7 +33,9 @@ export function PlayerScreen({ view, permission, notice, onRequest, onLeave }: P
       <header className="topbar">
         <h1>{view.campaignName}</h1>
         <div className="spacer" />
-        <span className="muted">{permission === 'admin' ? 'Admin' : permission === 'edit' ? 'Can edit vitals' : 'View only'}</span>
+        <span className="muted">
+          {permission === 'admin' ? 'Admin' : permission === 'edit' ? 'Can edit vitals' : 'View only'}
+        </span>
         {onLeave && <button onClick={onLeave}>Leave</button>}
       </header>
 
@@ -45,6 +49,7 @@ export function PlayerScreen({ view, permission, notice, onRequest, onLeave }: P
             permission={permission}
             onRequest={onRequest}
             onToast={setRolled}
+            targets={view.others}
             head={
               <>
                 <h2 className="sheet-name">{me.name}</h2>
@@ -52,6 +57,7 @@ export function PlayerScreen({ view, permission, notice, onRequest, onLeave }: P
                   {race ?? 'No race'}
                   {fav ? ` · ★ ${fav}` : ''}
                 </small>
+                {raceDef?.notes && <small className="muted info">{raceDef.notes}</small>}
               </>
             }
           />
@@ -68,6 +74,7 @@ export function PlayerScreen({ view, permission, notice, onRequest, onLeave }: P
           {view.others.map((o) => (
             <div className="list-row" key={o.id}>
               <span>{o.name}</span>
+              <MiniBars bars={o.bars} />
               <span className="muted">{view.races.find((r) => r.id === o.raceId)?.name ?? 'No race'}</span>
             </div>
           ))}

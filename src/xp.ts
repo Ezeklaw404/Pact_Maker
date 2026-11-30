@@ -1,3 +1,4 @@
+import { manaCost, raceXpMult } from './races';
 import type { AbilityDef, Campaign, Player, Rules, Target } from './types';
 
 export function uid(): string {
@@ -75,8 +76,12 @@ export function statXp(p: Player, statId: string): number {
 export function statLevel(p: Player, statId: string, rules: Rules): number {
   return levelInfo(statXp(p, statId), rules).level;
 }
+export function requirementLevel(p: Player, id: string, rules: Rules): number {
+  return levelInfo(id in p.stats ? p.stats[id] : (p.abilities[id] ?? 0), rules).level;
+}
+
 export function meetsRequirements(c: Pick<Campaign, 'rules'>, p: Player, def: AbilityDef): boolean {
-  return Object.entries(def.requires).every(([statId, min]) => statLevel(p, statId, c.rules) >= min);
+  return Object.entries(def.requires).every(([id, min]) => requirementLevel(p, id, c.rules) >= min);
 }
 
 export function isUnlocked(c: Pick<Campaign, 'rules'>, p: Player, def: AbilityDef): boolean {
@@ -85,13 +90,14 @@ export function isUnlocked(c: Pick<Campaign, 'rules'>, p: Player, def: AbilityDe
 }
 
 /** Combined xp multiplier for one player and one target. */
-export function multiplier(c: Pick<Campaign, 'combat' | 'stats' | 'abilities'>, p: Player, target: Target): number {
+export function multiplier(c: Pick<Campaign, 'combat' | 'stats' | 'abilities' | 'races'>, p: Player, target: Target): number {
   let m = 1;
   if (c.combat) m *= 3;
-  if (p.misc.on) m *= p.misc.mult;
+  for (const b of p.boosts) if (b.on) m *= b.mult;
   let statId: string | undefined;
   if (target.type === 'stat') statId = target.id;
   else statId = c.abilities.find((a) => a.id === target.id)?.statId;
+  m *= raceXpMult(c, p, statId);
   const fav = c.stats.find((s) => s.id === p.favoriteStatId && s.kind === 'primary')?.id;
   if (fav && statId) {
     const parent = c.stats.find((s) => s.id === statId)?.parentId;
@@ -129,4 +135,12 @@ export function spendPreview(xp: number, room: number, rules: Rules, mult = 1) {
     from: now.progress * 100,
     to: next.level > now.level ? 100 : next.progress * 100,
   };
+}
+
+export function useBlocker(c: Pick<Campaign, 'races'>, p: Player, def: AbilityDef): string | null {
+  const mana = manaCost(c, p, def);
+  if (p.ap.cur < def.apCost) return `Needs ${def.apCost} AP`;
+  if (p.mana.cur < mana) return `Needs ${mana} mana`;
+  if (p.stamina.cur < def.staminaCost) return `Needs ${def.staminaCost} stamina`;
+  return null;
 }

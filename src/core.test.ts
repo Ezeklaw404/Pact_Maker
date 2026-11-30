@@ -60,7 +60,7 @@ describe('modifiers', () => {
   it('misc boost multiplies too', () => {
     let c = sample();
     const pid = c.players[0].id;
-    c = reduce(c, { type: 'setMisc', playerId: pid, on: true, mult: 1.5 });
+    c = reduce(c, { type: 'addBoost', playerId: pid, name: 'Misc', mult: 1.5 });
     c = reduce(c, { type: 'toggleCombat' });
     expect(multiplier(c, c.players[0], { type: 'stat', id: 'grit' })).toBe(4.5);
   });
@@ -165,6 +165,7 @@ describe('techniques and skills', () => {
         unlock: 'auto',
         apCost: 1,
         manaCost: 1,
+        staminaCost: 0,
         notes: '',
       },
     });

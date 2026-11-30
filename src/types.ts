@@ -8,10 +8,16 @@ export interface StatDef {
   parentId?: string;
 }
 
+export type RaceEffect =
+  | { type: 'xp'; mult: number; statId?: string }
+  | { type: 'damageTaken'; mult: number }
+  | { type: 'manaCost'; mult: number };
+
 export interface RaceDef {
   id: string;
   name: string;
   notes: string;
+  effects: RaceEffect[];
 }
 
 /** A skill (grows forever) or technique (grows until mastered). */
@@ -27,6 +33,11 @@ export interface AbilityDef {
   unlock: 'auto' | 'dm';
   apCost: number;
   manaCost: number;
+  staminaCost: number;
+  /** Optional damage dice rolled when used on other characters, e.g. "2d6+2". */
+  damage?: string;
+  /** Folder name used to group abilities in lists. */
+  folder?: string;
   /** Max level. Techniques default to rules.techniqueCap, skills have no cap. */
   cap?: number;
   notes: string;
@@ -42,6 +53,8 @@ export interface Pool {
   max: number;
 }
 
+export type PoolKey = 'hp' | 'ap' | 'mana' | 'stamina';
+
 export interface Player {
   id: string;
   name: string;
@@ -51,14 +64,45 @@ export interface Player {
   /** learned abilityId -> total xp */
   abilities: Record<string, number>;
   favoriteStatId: string | null;
-  misc: { on: boolean; mult: number };
+  boosts: Boost[];
   hp: Pool;
   ap: Pool;
   mana: Pool;
-  /** Generic xp the player can spend on secondary stats, skills, techniques. */
+  stamina: Pool;
   spendableXp: number;
-  /** GM-only sheet (monsters, NPCs). Never sent to players. */
+  upkeepAp: number;
+  mods: Modifier[];
   gmOnly?: boolean;
+  groupId?: string;
+}
+export interface Modifier {
+  id: string;
+  name: string;
+  value: number;
+  on: boolean;
+}
+
+export interface Boost {
+  id: string;
+  name: string;
+  mult: number;
+  on: boolean;
+}
+
+export interface PartyView {
+  show: boolean;
+  bars: Record<PoolKey, boolean>;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+}
+
+export interface Template {
+  id: string;
+  name: string;
+  sheet: Omit<Player, 'id' | 'name' | 'gmOnly' | 'groupId'>;
 }
 
 export interface Rules {
@@ -86,8 +130,14 @@ export interface Campaign {
   races: RaceDef[];
   abilities: AbilityDef[];
   players: Player[];
+  groups: Group[];
+  groupOrder: string[];
+  templates: Template[];
+  party: PartyView;
   log: LogEntry[];
   rulesText: string;
   createdAt: number;
   updatedAt: number;
+  ids?: 2;
+  racePreset?: 1;
 }

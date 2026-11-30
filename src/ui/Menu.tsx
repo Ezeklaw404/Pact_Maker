@@ -41,8 +41,10 @@ function parseRequires(text: string, c: Campaign): Record<string, number> {
     const [rawName, rawNum] = part.split(':').map((x) => x.trim());
     const n = Number(rawNum);
     if (!rawName || !Number.isFinite(n)) continue;
-    const stat = c.stats.find((s) => s.id === rawName.toLowerCase() || s.name.toLowerCase() === rawName.toLowerCase());
-    if (stat) out[stat.id] = n;
+    const key = rawName.toLowerCase();
+    const all = [...c.stats, ...c.abilities];
+    const hit = all.find((x) => x.name.toLowerCase() === key) ?? all.find((x) => x.id === key);
+    if (hit) out[hit.id] = n;
   }
   return out;
 }
@@ -292,13 +294,18 @@ function AbilityEdit({
     statId: ability.statId,
     unlock: ability.unlock,
     requires: Object.entries(ability.requires)
-      .map(([id, n]) => `${c.stats.find((s) => s.id === id)?.name ?? id}:${n}`)
+      .map(([id, n]) => `${[...c.stats, ...c.abilities].find((x) => x.id === id)?.name ?? id}:${n}`)
       .join(', '),
     ap: ability.apCost,
     mana: ability.manaCost,
+    stamina: ability.staminaCost,
+    folder: ability.folder ?? '',
+    damage: ability.damage ?? '',
     notes: ability.notes,
   });
+  const damageOk = !f.damage.trim() || !!parseDice(f.damage);
   const save = () => {
+    if (!damageOk) return;
     dispatch({
       type: 'editAbility',
       id: ability.id,
@@ -310,6 +317,9 @@ function AbilityEdit({
         requires: parseRequires(f.requires, c),
         apCost: f.ap,
         manaCost: f.mana,
+        staminaCost: f.stamina,
+        folder: f.folder.trim() || undefined,
+        damage: f.damage.trim() || undefined,
         notes: f.notes,
       },
     });
@@ -351,9 +361,29 @@ function AbilityEdit({
           onChange={(e) => setF({ ...f, mana: Number(e.target.value) || 0 })}
         />
       </label>
+      <label>
+        Stamina cost
+        <input
+          type="number"
+          min={0}
+          value={f.stamina}
+          onChange={(e) => setF({ ...f, stamina: Number(e.target.value) || 0 })}
+        />
+      </label>
+      <input
+        list="folder-list"
+        placeholder="Folder (optional)"
+        value={f.folder}
+        onChange={(e) => setF({ ...f, folder: e.target.value })}
+      />
+      <input
+        placeholder="Damage dice (optional, e.g. 2d6+2)"
+        value={f.damage}
+        onChange={(e) => setF({ ...f, damage: e.target.value })}
+      />
       <textarea placeholder="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
       <div className="form-row">
-        <button className="primary" onClick={save}>
+        <button className="primary" disabled={!damageOk} onClick={save}>
           Save
         </button>
         <button onClick={onDone}>Cancel</button>
@@ -385,13 +415,25 @@ function LibraryTab({ c, dispatch }: Props) {
   const statSel = c.stats.find((s) => editing === `stat:${s.id}`);
   const raceSel = c.races.find((r) => editing === `race:${r.id}`);
   const abSel = c.abilities.find((a) => editing === `ability:${a.id}`);
+  const abilityFolders = [...new Set(c.abilities.map((a) => a.folder?.trim() ?? ''))]
+    .sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)))
+    .map(
+      (f) =>
+        [
+          f,
+          c.abilities.filter((a) => (a.folder?.trim() ?? '') === f).sort((a, b) => a.name.localeCompare(b.name)),
+        ] as const,
+    );
   const [ab, setAb] = useState({
     name: '',
     kind: 'technique' as AbilityDef['kind'],
     statId: c.stats[0]?.id ?? '',
     unlock: 'auto' as AbilityDef['unlock'],
-    ap: 0,
-    mana: 0,
+    ap: '',
+    mana: '',
+    stamina: '',
+    folder: '',
+    damage: '',
     requires: '',
     notes: '',
   });
@@ -440,6 +482,11 @@ function LibraryTab({ c, dispatch }: Props) {
         </button>
       </div>
 
+      <datalist id="folder-list">
+        {[...new Set(c.abilities.map((a) => a.folder).filter(Boolean))].map((f) => (
+          <option key={f} value={f} />
+        ))}
+      </datalist>
       <h4>Add a skill or technique</h4>
       <div className="form-grid">
         <input placeholder="Name" value={ab.name} onChange={(e) => setAb({ ...ab, name: e.target.value })} />
@@ -464,24 +511,34 @@ function LibraryTab({ c, dispatch }: Props) {
           onChange={(e) => setAb({ ...ab, requires: e.target.value })}
         />
         <label>
-          AP cost
-          <input
-            type="number"
-            min={0}
-            value={ab.ap}
-            onChange={(e) => setAb({ ...ab, ap: Number(e.target.value) || 0 })}
-          />
+          AP cost{ab.kind === 'technique' && ' *'}
+          <input type="number" min={0} value={ab.ap} onChange={(e) => setAb({ ...ab, ap: e.target.value })} />
         </label>
         <label>
-          Mana cost
-          <input
-            type="number"
-            min={0}
-            value={ab.mana}
-            onChange={(e) => setAb({ ...ab, mana: Number(e.target.value) || 0 })}
-          />
+          Mana cost{ab.kind === 'technique' && ' *'}
+          <input type="number" min={0} value={ab.mana} onChange={(e) => setAb({ ...ab, mana: e.target.value })} />
         </label>
+        <label>
+          Stamina cost{ab.kind === 'technique' && ' *'}
+          <input type="number" min={0} value={ab.stamina} onChange={(e) => setAb({ ...ab, stamina: e.target.value })} />
+        </label>
+        <input
+          list="folder-list"
+          placeholder="Folder (optional)"
+          value={ab.folder}
+          onChange={(e) => setAb({ ...ab, folder: e.target.value })}
+        />
+        <input
+          placeholder="Damage dice (optional, e.g. 2d6+2)"
+          value={ab.damage}
+          onChange={(e) => setAb({ ...ab, damage: e.target.value })}
+        />
         <button
+          disabled={
+            !ab.name.trim() ||
+            (ab.damage.trim() !== '' && !parseDice(ab.damage)) ||
+            (ab.kind === 'technique' && (ab.ap === '' || ab.mana === '' || ab.stamina === ''))
+          }
           onClick={() => {
             dispatch({
               type: 'addAbility',
@@ -491,12 +548,15 @@ function LibraryTab({ c, dispatch }: Props) {
                 statId: ab.statId,
                 unlock: ab.unlock,
                 requires: parseRequires(ab.requires, c),
-                apCost: ab.ap,
-                manaCost: ab.mana,
+                apCost: Math.max(0, Number(ab.ap) || 0),
+                manaCost: Math.max(0, Number(ab.mana) || 0),
+                staminaCost: Math.max(0, Number(ab.stamina) || 0),
+                folder: ab.folder.trim() || undefined,
+                damage: ab.damage.trim() || undefined,
                 notes: ab.notes,
               },
             });
-            setAb({ ...ab, name: '', requires: '' });
+            setAb({ ...ab, name: '', requires: '', ap: '', mana: '', stamina: '', damage: '' });
           }}
         >
           Add
@@ -535,18 +595,23 @@ function LibraryTab({ c, dispatch }: Props) {
       {raceSel && <RaceEdit key={raceSel.id} race={raceSel} dispatch={dispatch} onDone={done} />}
 
       <h5>Skills and techniques</h5>
-      <div className="link-list">
-        {c.abilities.map((a) => (
-          <button
-            key={a.id}
-            className={`link${editing === `ability:${a.id}` ? ' active' : ''}`}
-            title={a.kind}
-            onClick={() => toggle(`ability:${a.id}`)}
-          >
-            {a.name}
-          </button>
-        ))}
-      </div>
+      {abilityFolders.map(([folder, list]) => (
+        <div key={folder}>
+          {folder && <div className="folder-label">{folder}</div>}
+          <div className="link-list">
+            {list.map((a) => (
+              <button
+                key={a.id}
+                className={`link${editing === `ability:${a.id}` ? ' active' : ''}`}
+                title={a.kind}
+                onClick={() => toggle(`ability:${a.id}`)}
+              >
+                {a.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
       {abSel && <AbilityEdit key={abSel.id} c={c} ability={abSel} dispatch={dispatch} onDone={done} />}
     </div>
   );
@@ -605,7 +670,44 @@ function LogTab({ c }: Props) {
   );
 }
 
-function HostTab({ c, host }: Props) {
+const PARTY_BARS = [
+  ['hp', 'HP'],
+  ['mana', 'Mana'],
+  ['stamina', 'Stamina'],
+  ['ap', 'AP'],
+] as const;
+
+function PartySettings({ c, dispatch }: Pick<Props, 'c' | 'dispatch'>) {
+  return (
+    <div className="edit-box">
+      <h5>Party view</h5>
+      <label className="inline">
+        <input
+          type="checkbox"
+          checked={c.party.show}
+          onChange={(e) => dispatch({ type: 'setParty', party: { show: e.target.checked } })}
+        />
+        Players see each other&apos;s bars
+      </label>
+      {c.party.show && (
+        <div className="form-row wrap">
+          {PARTY_BARS.map(([k, label]) => (
+            <label className="inline" key={k}>
+              <input
+                type="checkbox"
+                checked={c.party.bars[k]}
+                onChange={(e) => dispatch({ type: 'setParty', party: { bars: { [k]: e.target.checked } } })}
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HostTab({ c, host, dispatch }: Props) {
   const players = c.players.filter((p) => !p.gmOnly);
   const [preview, setPreview] = useState<string | null>(null);
   const previewSession = host.sessions.find((s) => s.peerId === preview);
@@ -615,6 +717,7 @@ function HostTab({ c, host }: Props) {
   if (host.status !== 'on') {
     return (
       <div>
+        <PartySettings c={c} dispatch={dispatch} />
         <p className="hint">Start hosting to let players join from their own devices.</p>
         <button className="primary" disabled={host.status === 'starting'} onClick={host.start}>
           {host.status === 'starting' ? 'Starting…' : 'Start hosting'}
@@ -658,6 +761,8 @@ function HostTab({ c, host }: Props) {
           </div>
         </div>
       )}
+
+      <PartySettings c={c} dispatch={dispatch} />
 
       <h4>Connected ({host.sessions.length})</h4>
       {host.sessions.length === 0 && <p className="muted">Nobody yet.</p>}
